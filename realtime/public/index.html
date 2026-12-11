@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Vote en direct - prototype</title>
+    <style>
+      body {
+        font-family: system-ui, sans-serif;
+        max-width: 520px;
+        margin: 2rem auto;
+        padding: 0 1rem;
+      }
+      h1 {
+        font-size: 1.3rem;
+      }
+      .option {
+        display: block;
+        width: 100%;
+        text-align: left;
+        margin: 0.5rem 0;
+        padding: 0.7rem;
+        border: 1px solid #ccc;
+        border-radius: 8px;
+        background: #fff;
+        cursor: pointer;
+        position: relative;
+        overflow: hidden;
+        font-size: 1rem;
+      }
+      .option:disabled {
+        cursor: default;
+      }
+      .bar {
+        position: absolute;
+        inset: 0 auto 0 0;
+        background: #cfe3ff;
+        width: 0;
+        transition: width 0.4s;
+        z-index: 0;
+      }
+      .label {
+        position: relative;
+        z-index: 1;
+        display: flex;
+        justify-content: space-between;
+      }
+      #status {
+        color: #666;
+        font-size: 0.9rem;
+        min-height: 1.2em;
+      }
+    </style>
+  </head>
+  <body>
+    <h1 id="question">Connexion…</h1>
+    <div id="options"></div>
+    <p id="status"></p>
+
+    <script src="/socket.io/socket.io.js"></script>
+    <script>
+      const CODE = new URLSearchParams(location.search).get("code") || "DEMO42";
+      // Token anonyme stocké dans le navigateur : permet de se reconnecter sans perdre son identité
+      let token = localStorage.getItem("voteToken");
+      if (!token) {
+        token = crypto.randomUUID();
+        localStorage.setItem("voteToken", token);
+      }
+
+      const socket = io(); // en prod : io("https://ton-serveur-node.onrender.com")
+      const $q = document.getElementById("question");
+      const $opts = document.getElementById("options");
+      const $status = document.getElementById("status");
+      let hasVoted = false;
+
+      function render({ question, counts, total }) {
+        $q.textContent = question.text;
+        $opts.innerHTML = "";
+        question.options.forEach((label, i) => {
+          const pct = total ? Math.round((counts[i] / total) * 100) : 0;
+          const btn = document.createElement("button");
+          btn.className = "option";
+          btn.disabled = hasVoted;
+          btn.innerHTML = `<div class="bar" style="width:${pct}%"></div>
+          <div class="label"><span>${label}</span><span>${counts[i]} (${pct}%)</span></div>`;
+          btn.onclick = () => vote(i);
+          $opts.appendChild(btn);
+        });
+        $status.textContent = `${total} vote(s) au total`;
+      }
+
+      function join() {
+        socket.emit("join_session", { code: CODE }, (res) => {
+          if (!res.ok) {
+            $q.textContent = res.error;
+            return;
+          }
+          render(res);
+        });
+      }
+
+      function vote(choice) {
+        socket.emit("submit_answer", { token, choice }, (res) => {
+          if (res.ok) hasVoted = true;
+          else $status.textContent = res.error;
+        });
+      }
+
+      socket.on("connect", join); // se relance aussi après une coupure réseau
+      socket.on("results_updated", render);
+    </script>
+  </body>
+</html>
