@@ -1,113 +1,201 @@
 <!doctype html>
 <html lang="fr">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Vote en direct - prototype</title>
-    <style>
-      body {
-        font-family: system-ui, sans-serif;
-        max-width: 520px;
-        margin: 2rem auto;
-        padding: 0 1rem;
-      }
-      h1 {
-        font-size: 1.3rem;
-      }
-      .option {
-        display: block;
-        width: 100%;
-        text-align: left;
-        margin: 0.5rem 0;
-        padding: 0.7rem;
-        border: 1px solid #ccc;
-        border-radius: 8px;
-        background: #fff;
-        cursor: pointer;
-        position: relative;
-        overflow: hidden;
-        font-size: 1rem;
-      }
-      .option:disabled {
-        cursor: default;
-      }
-      .bar {
-        position: absolute;
-        inset: 0 auto 0 0;
-        background: #cfe3ff;
-        width: 0;
-        transition: width 0.4s;
-        z-index: 0;
-      }
-      .label {
-        position: relative;
-        z-index: 1;
-        display: flex;
-        justify-content: space-between;
-      }
-      #status {
-        color: #666;
-        font-size: 0.9rem;
-        min-height: 1.2em;
-      }
-    </style>
-  </head>
-  <body>
-    <h1 id="question">Connexion…</h1>
-    <div id="options"></div>
-    <p id="status"></p>
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>LiveVote - participer</title>
+  <style>
+    :root { --accent: #4f46e5; --bg: #f8fafc; --border: #cbd5e1; --muted: #64748b; }
+    * { box-sizing: border-box; }
+    body { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: #0f172a; margin: 0; }
+    main { max-width: 520px; margin: 0 auto; padding: 1.5rem 1rem 3rem; }
+    h1 { font-size: 1.4rem; margin: 0 0 .25rem; }
+    h2 { font-size: 1.2rem; margin: 1rem 0 .75rem; }
+    .muted { color: var(--muted); font-size: .9rem; }
+    .card { background: #fff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 1.25rem; margin-top: 1rem; }
+    input[type=text] { width: 100%; padding: .75rem; font-size: 1.1rem; border: 1px solid var(--border); border-radius: 8px; }
+    #code { text-transform: uppercase; letter-spacing: .3em; text-align: center; font-family: ui-monospace, monospace; font-size: 1.5rem; }
+    button.primary { width: 100%; margin-top: .75rem; padding: .75rem; font-size: 1rem; border: 0; border-radius: 8px;
+                     background: var(--accent); color: #fff; cursor: pointer; }
+    button.primary:disabled { opacity: .5; cursor: default; }
+    .option { display: block; width: 100%; text-align: left; margin: .5rem 0; padding: .8rem; font-size: 1rem; background: #fff;
+              border: 1px solid var(--border); border-radius: 8px; cursor: pointer; position: relative; overflow: hidden; }
+    .option:disabled { cursor: default; }
+    .option.mine { border-color: var(--accent); border-width: 2px; }
+    .bar { position: absolute; inset: 0 auto 0 0; background: #dbe4ff; width: 0; transition: width .4s; }
+    .row { position: relative; display: flex; justify-content: space-between; gap: .5rem; }
+    .cloud { display: flex; flex-wrap: wrap; gap: .4rem .9rem; align-items: baseline; justify-content: center; padding: .5rem 0; }
+    .cloud span { font-weight: 600; color: var(--accent); }
+    ul.answers { list-style: none; padding: 0; margin: .5rem 0 0; }
+    ul.answers li { background: #f1f5f9; border-radius: 8px; padding: .5rem .75rem; margin: .35rem 0; overflow-wrap: anywhere; }
+    .error { color: #b91c1c; background: #fef2f2; border-radius: 8px; padding: .5rem .75rem; margin-top: .75rem; font-size: .9rem; }
+    .hidden { display: none; }
+    #presence { float: right; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>LiveVote</h1>
 
-    <script src="/socket.io/socket.io.js"></script>
-    <script>
-      const CODE = new URLSearchParams(location.search).get("code") || "DEMO42";
-      // Token anonyme stocké dans le navigateur : permet de se reconnecter sans perdre son identité
-      let token = localStorage.getItem("voteToken");
-      if (!token) {
-        token = crypto.randomUUID();
-        localStorage.setItem("voteToken", token);
+  <!-- Étape 1 : saisir le code -->
+  <section id="join" class="card">
+    <label for="code" class="muted">Code de la session</label>
+    <input id="code" type="text" maxlength="6" autocomplete="off" autocapitalize="characters" placeholder="ABC123" />
+    <button id="join-btn" class="primary">Rejoindre</button>
+    <div id="join-error" class="error hidden" role="alert"></div>
+  </section>
+
+  <!-- Étape 2 : suivre la session -->
+  <section id="live" class="card hidden">
+    <div class="muted"><span id="title"></span><span id="presence"></span></div>
+    <div id="question"></div>
+    <div id="message" class="error hidden" role="alert"></div>
+  </section>
+</main>
+
+<script src="/socket.io/socket.io.js"></script>
+<script>
+  const $ = (id) => document.getElementById(id);
+  const params = new URLSearchParams(location.search);
+
+  // Identité anonyme stockée dans le navigateur : permet de se reconnecter sans perdre ses réponses.
+  let token = localStorage.getItem("voteToken");
+  if (!token) { token = crypto.randomUUID(); localStorage.setItem("voteToken", token); }
+
+  let code = "";
+  let state = null;          // dernier état reçu du serveur
+  const socket = io();
+
+  // Réponses déjà données (par question), pour griser les boutons même après un rechargement.
+  const answeredKey = () => `answers:${code}`;
+  function loadAnswers() { try { return JSON.parse(localStorage.getItem(answeredKey())) || {}; } catch { return {}; } }
+  function saveAnswer(questionId, value) {
+    const a = loadAnswers(); a[questionId] = value;
+    try { localStorage.setItem(answeredKey(), JSON.stringify(a)); } catch {}
+  }
+
+  function show(el, visible) { el.classList.toggle("hidden", !visible); }
+  function flash(text) { const m = $("message"); m.textContent = text; show(m, !!text); }
+
+  function el(tag, props = {}, ...children) {
+    const node = document.createElement(tag);
+    Object.assign(node, props);
+    node.append(...children);
+    return node;
+  }
+
+  // ---------- Rendu (textContent uniquement : les réponses des autres participants ne sont jamais interprétées comme du HTML)
+
+  function render() {
+    if (!state) return;
+    $("title").textContent = state.title;
+    const root = $("question");
+    root.replaceChildren();
+
+    const q = state.question;
+    if (!q) {
+      root.append(el("h2", { textContent: "En attente de la première question…" }),
+                  el("p", { className: "muted", textContent: "L'animateur va la lancer d'un instant à l'autre." }));
+      return;
+    }
+
+    const mine = loadAnswers()[q.id];
+    const open = state.phase === "open";
+    const answered = mine !== undefined;
+    root.append(el("h2", { textContent: q.text }));
+
+    if (q.type === "qcm" || q.type === "poll") {
+      const { counts = [], total = 0 } = state.results || {};
+      q.options.forEach((label, i) => {
+        const pct = total ? Math.round(((counts[i] || 0) / total) * 100) : 0;
+        const btn = el("button", { className: "option" + (mine === i ? " mine" : ""), disabled: !open || answered });
+        const bar = el("div", { className: "bar" });
+        bar.style.width = (answered || !open ? pct : 0) + "%";
+        btn.append(bar, el("div", { className: "row" }, el("span", { textContent: label }),
+          el("span", { textContent: answered || !open ? `${counts[i] || 0} (${pct}%)` : "" })));
+        btn.onclick = () => send(q, i);
+        root.append(btn);
+      });
+    } else {
+      if (open && !answered) {
+        const input = el("input", { type: "text", maxLength: q.type === "wordcloud" ? 40 : 200,
+          placeholder: q.type === "wordcloud" ? "Un mot ou une courte expression" : "Ta réponse" });
+        const btn = el("button", { className: "primary", textContent: "Envoyer" });
+        const submit = () => send(q, input.value);
+        btn.onclick = submit;
+        input.onkeydown = (e) => { if (e.key === "Enter") submit(); };
+        root.append(input, btn);
+      } else if (answered) {
+        root.append(el("p", { className: "muted", textContent: "Merci, ta réponse est envoyée." }));
       }
-
-      const socket = io(); // en prod : io("https://ton-serveur-node.onrender.com")
-      const $q = document.getElementById("question");
-      const $opts = document.getElementById("options");
-      const $status = document.getElementById("status");
-      let hasVoted = false;
-
-      function render({ question, counts, total }) {
-        $q.textContent = question.text;
-        $opts.innerHTML = "";
-        question.options.forEach((label, i) => {
-          const pct = total ? Math.round((counts[i] / total) * 100) : 0;
-          const btn = document.createElement("button");
-          btn.className = "option";
-          btn.disabled = hasVoted;
-          btn.innerHTML = `<div class="bar" style="width:${pct}%"></div>
-          <div class="label"><span>${label}</span><span>${counts[i]} (${pct}%)</span></div>`;
-          btn.onclick = () => vote(i);
-          $opts.appendChild(btn);
-        });
-        $status.textContent = `${total} vote(s) au total`;
+      const r = state.results || {};
+      if (q.type === "wordcloud" && r.words?.length) {
+        const max = Math.max(...r.words.map((w) => w.count));
+        const cloud = el("div", { className: "cloud" });
+        for (const w of r.words) {
+          const s = el("span", { textContent: w.word });
+          s.style.fontSize = 14 + Math.round(26 * (w.count / max)) + "px";
+          cloud.append(s);
+        }
+        root.append(cloud);
       }
-
-      function join() {
-        socket.emit("join_session", { code: CODE }, (res) => {
-          if (!res.ok) {
-            $q.textContent = res.error;
-            return;
-          }
-          render(res);
-        });
+      if (q.type === "open" && r.answers?.length) {
+        const list = el("ul", { className: "answers" });
+        r.answers.forEach((a) => list.append(el("li", { textContent: a })));
+        root.append(list);
       }
+    }
 
-      function vote(choice) {
-        socket.emit("submit_answer", { token, choice }, (res) => {
-          if (res.ok) hasVoted = true;
-          else $status.textContent = res.error;
-        });
+    if (!open) root.append(el("p", { className: "muted", textContent: "Le vote est fermé." }));
+  }
+
+  function send(q, value) {
+    flash("");
+    socket.emit("submit_answer", { token, value }, (res) => {
+      if (res.ok) { saveAnswer(q.id, value); render(); }
+      else {
+        flash(res.error);
+        if (/déjà/.test(res.error)) { saveAnswer(q.id, value === undefined ? "" : value); render(); }
       }
+    });
+  }
 
-      socket.on("connect", join); // se relance aussi après une coupure réseau
-      socket.on("results_updated", render);
-    </script>
-  </body>
+  // ---------- Connexion
+
+  function join(c) {
+    code = c.trim().toUpperCase();
+    show($("join-error"), false);
+    socket.emit("join_session", { code }, (res) => {
+      if (!res.ok) {
+        // En cas de reconnexion automatique, on affiche l'erreur sur l'écran de session.
+        if (!$("live").classList.contains("hidden")) flash(res.error);
+        else { $("join-error").textContent = res.error; show($("join-error"), true); }
+        return;
+      }
+      history.replaceState(null, "", `?code=${code}`);
+      show($("join"), false); show($("live"), true); flash("");
+      state = res.state;
+      $("presence").textContent = `${res.presence} participant${res.presence > 1 ? "s" : ""}`;
+      render();
+    });
+  }
+
+  $("join-btn").onclick = () => join($("code").value);
+  $("code").onkeydown = (e) => { if (e.key === "Enter") join($("code").value); };
+
+  socket.on("connect", () => { if (code) join(code); }); // se relance aussi après une coupure réseau
+  socket.on("state_changed", (s) => { state = s; render(); });
+  socket.on("results_updated", ({ questionId, results }) => {
+    if (state?.question?.id === questionId) { state.results = results; render(); }
+  });
+  socket.on("presence", ({ count }) => { $("presence").textContent = `${count} participant${count > 1 ? "s" : ""}`; });
+  socket.on("session_ended", () => {
+    $("question").replaceChildren(el("h2", { textContent: "La session est terminée" }), el("p", { className: "muted", textContent: "Merci d'avoir participé !" }));
+  });
+
+  // Lien direct avec ?code=ABC123 : on rejoint automatiquement.
+  const fromUrl = (params.get("code") || "").trim();
+  if (fromUrl) { $("code").value = fromUrl.toUpperCase(); socket.once("connect", () => join(fromUrl)); }
+</script>
+</body>
 </html>

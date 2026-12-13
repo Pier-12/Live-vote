@@ -86,6 +86,19 @@ async function main() {
     { type: "poll", text: "Question modifiée", options: ["Oui", "Non"] }, tokenA);
   check("modification de question -> 200", r.status === 200 && r.data?.text === "Question modifiée", show(r));
 
+  // --- Lecture publique par code (utilisée par le serveur temps réel)
+  r = await call("GET", `/api/public/sessions/${code}`);
+  check("lecture publique sans token -> 200 + questions",
+    r.status === 200 && r.data?.id === sessionId && Array.isArray(r.data?.questions) && r.data.questions.length === 2, show(r));
+  check("lecture publique : pas d'email ni de nom exposé",
+    r.status === 200 && !JSON.stringify(r.data).includes(emailA) && !JSON.stringify(r.data).includes("Alice"), show(r));
+
+  r = await call("GET", `/api/public/sessions/${code.toLowerCase()}`);
+  check("lecture publique : code en minuscules accepté", r.status === 200, show(r));
+
+  r = await call("GET", "/api/public/sessions/ZZZZZZ");
+  check("lecture publique : code inconnu -> 404", r.status === 404, show(r));
+
   // --- Isolation entre utilisateurs
   await call("POST", "/api/register", { email: emailB, password, name: "Bob" });
   r = await call("POST", "/api/login", { email: emailB, password });
