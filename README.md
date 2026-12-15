@@ -194,3 +194,6 @@ Les tests du serveur temps réel couvrent notamment les anti-doublons, les droit
 ## Auteur
 
 <!-- À COMPLÉTER : ton nom, portfolio, LinkedIn -->
+- 💼 LinkedIn : [Pierre Peschard](https://www.linkedin.com/in/peschardpierre/)
+- 🌐 Portfolio : [Mon portfolio](https://portfolio-blue-phi-bg6e3u174g.vercel.app)
+- ✉️ Email : pierre.peschard1@gmail.com
